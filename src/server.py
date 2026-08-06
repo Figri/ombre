@@ -49,6 +49,10 @@ from embedding_engine import EmbeddingEngine
 from ombrebrain.storage.embedding_outbox import EmbeddingOutbox
 from ombrebrain.storage.source_store import SourceStore
 from ombrebrain.security.deployment_profile import enforce_mcp_network_guard
+from ombrebrain.memory_mode import init_holder as _init_memory_mode_holder
+from ombrebrain.memory_mode import get_current_mode, should_block_tool, get_block_message
+from ombrebrain.call_stats import init_tracker as _init_call_stats_tracker
+from ombrebrain.call_stats import record_call as _record_mcp_call
 from import_memory import ImportEngine
 from migrate_engine import MigrateEngine
 from utils import get_version, load_config, setup_logging
@@ -72,6 +76,12 @@ from tools import i as _t_i
 config = load_config()
 setup_logging(config.get("log_level", "INFO"))
 logger = logging.getLogger("ombre_brain")
+
+# --- Initialize memory mode holder & call stats tracker ---
+# 记忆运行模式初始化（off/minimal/standard/full）
+_init_memory_mode_holder(config.get("memory_mode", "standard"))
+_init_call_stats_tracker()
+logger.info("Memory mode: %s", get_current_mode())
 
 # --- Project version (read from <repo_root>/VERSION) / 项目版本号 ---
 # get_version() 汇总读文件 + fallback 逻辑。
@@ -520,13 +530,25 @@ async def _with_notice(coro: Awaitable[str], op: str = "", args: dict | None = N
     3. 异常：捕获后 record OB-E004，响应、持久错误与日志只保留异常类型和
        泛化说明，不能复制异常正文或 traceback。
     4. 任务A：op 非空时，在 entry/ok/err 三处打结构化日志。
+    5. 记忆模式：检查当前模式是否允许该工具，不允许则直接返回阻断消息。
+    6. 调用统计：记录每次调用的耗时、响应大小、估算 token。
     """
+    # === 记忆模式过滤 ===
+    current_mode = get_current_mode()
+    if op and should_block_tool(op, current_mode):
+        block_msg = get_block_message(op, current_mode)
+        _record_mcp_call(op, current_mode, elapsed_ms=0, response_chars=len(block_msg), blocked=True)
+        logger.info("Memory mode '%s' blocked tool '%s'", current_mode, op)
+        return block_msg
+
     if op:
         _log_op_entry(op, args or {})
     begin_warnings()
+    _call_start = time.time()
     try:
         result = await coro
     except Exception as e:
+        _elapsed_ms = (time.time() - _call_start) * 1000
         if op:
             _log_op_err(op, e)
         # OB-E004：MCP 工具执行异常 —— 不静默，给 LLM 一个能看懂的字符串
@@ -556,8 +578,12 @@ async def _with_notice(coro: Awaitable[str], op: str = "", args: dict | None = N
             notice = _pop_deletion_notice()
         except Exception:
             pass
-        return (notice + err_str + extras) if notice else (err_str + extras)
+        final = (notice + err_str + extras) if notice else (err_str + extras)
+        if op:
+            _record_mcp_call(op, current_mode, _elapsed_ms, len(final))
+        return final
     # 正常路径
+    _elapsed_ms = (time.time() - _call_start) * 1000
     if op:
         _log_op_ok(op, result)
     try:
@@ -566,7 +592,10 @@ async def _with_notice(coro: Awaitable[str], op: str = "", args: dict | None = N
         extras = ""
     notice = _pop_deletion_notice()
     body = (notice + result) if notice else result
-    return body + extras if extras else body
+    final = body + extras if extras else body
+    if op:
+        _record_mcp_call(op, current_mode, _elapsed_ms, len(final))
+    return final
 
 
 # =============================================================

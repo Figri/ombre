@@ -418,6 +418,9 @@ def load_config(config_path: Optional[str] = None) -> dict:
         # 只有 mcp_require_auth=true 时才生效：OAuth、静态 Token 或两者共存。
         "mcp_auth_mode": "oauth",
         "mcp_token": "",
+        # 记忆运行模式：off / minimal / standard / full
+        # off=全部关闭 minimal=只读 standard=原版 full=保留扩展
+        "memory_mode": "standard",
         "buckets_dir": os.path.join(project_root, "buckets"),
         "merge_threshold": 75,
         "dehydration": {

@@ -336,6 +336,8 @@ def register(mcp) -> None:
             # 前端顶部才显示归属徽标（单人不打扰）；owner_name 为徽标文字。均只读。
             "owner_name": _get_owner_name(),
             "owner_count": _get_owner_count(),
+            # 记忆运行模式：off / minimal / standard / full
+            "memory_mode": sh.config.get("memory_mode", "standard"),
         })
 
 
@@ -426,6 +428,16 @@ def register(mcp) -> None:
                 if "host_port" in body
                 else None
             )
+
+            # 记忆运行模式校验
+            memory_mode_value = None
+            if "memory_mode" in body:
+                memory_mode_value = str(body["memory_mode"]).strip().lower()
+                if memory_mode_value not in ("off", "minimal", "standard", "full"):
+                    return JSONResponse(
+                        {"error": "memory_mode must be 'off', 'minimal', 'standard', or 'full'"},
+                        status_code=400,
+                    )
 
             surfacing_values: dict[str, int] = {}
             surfacing_payload = body.get("surfacing") or {}
@@ -540,6 +552,7 @@ def register(mcp) -> None:
             "merge_threshold",
             "host_port",
             "surfacing",
+            "memory_mode",
         }
         if startup_setting_requested and hot_update_keys.intersection(body):
             return JSONResponse(
@@ -696,6 +709,14 @@ def register(mcp) -> None:
             sh.config["merge_threshold"] = merge_threshold_value
             updated.append("merge_threshold")
 
+        # --- 记忆运行模式（热切换，无需重启）---
+        if memory_mode_value is not None:
+            sh.config["memory_mode"] = memory_mode_value
+            # 热切换 MemoryModeHolder
+            from ombrebrain.memory_mode import get_holder as _get_mode_holder
+            _get_mode_holder().set_mode(memory_mode_value)
+            updated.append("memory_mode")
+
         # MCP 鉴权开关、鉴权模式与公网地址都是启动期快照。它们只写入
         # config.yaml，不能提前发布到 sh.config；否则 OAuth/MCP 中间件仍使用
         # 旧闭包，而诊断与其他路由却会误以为新值已经生效。GET /api/config 会从
@@ -746,6 +767,9 @@ def register(mcp) -> None:
 
                 if merge_threshold_value is not None:
                     save_config["merge_threshold"] = merge_threshold_value
+
+                if memory_mode_value is not None:
+                    save_config["memory_mode"] = memory_mode_value
 
                 if mcp_auth_value is not None:
                     security_candidate = dict(save_config)
@@ -1479,3 +1503,84 @@ def register(mcp) -> None:
             "env_persisted": env_persisted,
             "loses_http": new_t == "stdio",
         })
+
+    # =============================================================
+    # 记忆运行模式 API
+    # =============================================================
+
+    @mcp.custom_route("/api/memory-mode", methods=["GET"])
+    async def api_memory_mode_get(request: Request) -> Response:
+        """Get current memory mode and tool availability."""
+        from starlette.responses import JSONResponse
+        err = sh._require_auth(request)
+        if err:
+            return err
+        from ombrebrain.memory_mode import get_holder
+        return JSONResponse(get_holder().to_dict())
+
+    @mcp.custom_route("/api/memory-mode", methods=["POST"])
+    async def api_memory_mode_set(request: Request) -> Response:
+        """Hot-switch memory mode. No restart required."""
+        from starlette.responses import JSONResponse
+        err = sh._require_auth(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "JSON body must be an object"}, status_code=400)
+
+        mode = str(body.get("mode", "")).strip().lower()
+        if mode not in ("off", "minimal", "standard", "full"):
+            return JSONResponse(
+                {"error": "mode must be 'off', 'minimal', 'standard', or 'full'"},
+                status_code=400,
+            )
+
+        # 热更新运行时 config
+        sh.config["memory_mode"] = mode
+        from ombrebrain.memory_mode import get_holder
+        holder = get_holder()
+        old_mode = holder.mode
+        holder.set_mode(mode)
+
+        # 持久化到 config.yaml（可选）
+        persist = _parse_bool(body.get("persist", True))
+        if persist:
+            try:
+                atomic_update_config_yaml(
+                    lambda saved: saved.__setitem__("memory_mode", mode)
+                )
+            except Exception as e:
+                logger.warning("持久化 memory_mode 失败: %s", e)
+
+        logger.info("记忆模式切换: %s → %s", old_mode, mode)
+        return JSONResponse({
+            "ok": True,
+            "previous_mode": old_mode,
+            "current_mode": mode,
+            **holder.to_dict(),
+        })
+
+    @mcp.custom_route("/api/memory-mode/stats", methods=["GET"])
+    async def api_memory_mode_stats(request: Request) -> Response:
+        """Get MCP call statistics grouped by memory mode."""
+        from starlette.responses import JSONResponse
+        err = sh._require_auth(request)
+        if err:
+            return err
+        from ombrebrain.call_stats import get_stats
+        return JSONResponse(get_stats())
+
+    @mcp.custom_route("/api/memory-mode/stats", methods=["POST"])
+    async def api_memory_mode_stats_reset(request: Request) -> Response:
+        """Reset call statistics."""
+        from starlette.responses import JSONResponse
+        err = sh._require_auth(request)
+        if err:
+            return err
+        from ombrebrain.call_stats import reset_stats
+        reset_stats()
+        return JSONResponse({"ok": True, "message": "stats reset"})
