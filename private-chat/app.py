@@ -429,13 +429,55 @@ def stream_deepseek_api(messages, system_prompt):
 # 候选记忆生成
 # ============================================================
 
-def generate_candidate_memory(user_message, assistant_response):
-    """从对话中生成候选记忆摘要。"""
-    # 简单规则：如果对话包含个人偏好、事实、决定等，生成候选记忆
-    # 第一版用简单方式：取用户消息的前100字 + 回复的前200字作为候选
-    # 后续可以改用 LLM 生成更好的摘要
+# 值得记住的关键词模式
+_MEMORY_TRIGGER_PATTERNS = [
+    "喜欢", "不喜欢", "偏好", "讨厌", "爱吃", "不吃", "过敏",
+    "我是", "我叫", "我在", "我做", "我的工作是", "我的专业",
+    "记住", "别忘了", "提醒我",
+    "计划", "打算", "准备", "日程",
+    "生日", "纪念日", "电话", "地址", "邮箱",
+    "密码", "账号",
+    "决定", "选择", "放弃了", "开始",
+    "目标", "梦想", "愿望",
+    "习惯", "每天", "经常", "总是",
+    "买了", "订了", "预约",
+    "问题", "困难", "压力", "焦虑",
+]
 
-    candidate = f"用户说：{user_message[:200]}\nAI回复要点：{assistant_response[:300]}"
+# 不值得记住的模式
+_MEMORY_SKIP_PATTERNS = [
+    "你好", "谢谢", "好的", "明白", "知道了", "嗯", "哦",
+    "测试", "试试", "hello", "hi", "hey",
+    "继续", "然后呢", "说下去",
+]
+
+def _is_memory_worthy(user_message):
+    """判断这轮对话是否值得生成候选记忆。"""
+    msg_lower = user_message.lower().strip()
+
+    # 太短的不记
+    if len(msg_lower) < 5:
+        return False
+
+    # 纯寒暄不记
+    for skip in _MEMORY_SKIP_PATTERNS:
+        if msg_lower == skip or msg_lower.startswith(skip):
+            return False
+
+    # 包含触发关键词才记
+    for trigger in _MEMORY_TRIGGER_PATTERNS:
+        if trigger in user_message:
+            return True
+
+    return False
+
+def generate_candidate_memory(user_message, assistant_response):
+    """从对话中生成候选记忆摘要，只在包含值得记住的信息时返回。"""
+    if not _is_memory_worthy(user_message):
+        return None
+
+    # 提取用户消息的核心内容
+    candidate = f"用户说：{user_message[:300]}\nAI回复要点：{assistant_response[:400]}"
     return candidate
 
 
@@ -563,7 +605,7 @@ def chat():
             yield f"DATA:{json.dumps({'type': 'error', 'message': f'调用失败: {str(e)}'})}\n\n"
             return
 
-        # 步骤5：生成候选记忆
+        # 步骤5：生成候选记忆（只在值得记住的对话中触发）
         if allow_candidate and full_response:
             candidate = generate_candidate_memory(message, full_response)
             if candidate:
