@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>私人聊天</title>
+<style>
+:root {
+  --bg: #1a1a2e;
+  --surface: #16213e;
+  --surface2: #0f3460;
+  --primary: #e94560;
+  --text: #eee;
+  --text-dim: #888;
+  --bubble-user: #0f3460;
+  --bubble-ai: #1a1a2e;
+  --success: #4caf50;
+  --warning: #ff9800;
+  --error: #f44336;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  -webkit-tap-highlight-color: transparent;
+  overflow: hidden;
+}
+
+/* 顶部栏 */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+  min-height: 52px;
+}
+.topbar .title { font-size: 16px; font-weight: 600; }
+.topbar .status-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  margin-right: 5px; vertical-align: middle;
+}
+.topbar .status-dot.on { background: var(--success); }
+.topbar .status-dot.off { background: var(--error); }
+
+/* 模型选择 + 设置 */
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.model-select {
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.mem-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.mem-toggle input { width: 14px; height: 14px; cursor: pointer; }
+.new-chat-btn {
+  background: transparent;
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  margin-left: auto;
+}
+.new-chat-btn:active { opacity: 0.6; }
+
+/* 记忆信息条 */
+.mem-info {
+  padding: 4px 14px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: rgba(15,52,96,0.3);
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+  flex-shrink: 0;
+  display: none;
+}
+.mem-info.show { display: block; }
+
+/* 聊天区域 */
+.chat-area {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bubble {
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-word;
+  white-space: pre-wrap;
+  position: relative;
+}
+.bubble.user {
+  background: var(--bubble-user);
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+}
+.bubble.ai {
+  background: var(--bubble-ai);
+  border: 1px solid rgba(255,255,255,0.06);
+  align-self: flex-start;
+  border-bottom-left-radius: 4px;
+}
+.bubble.system {
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: center;
+  align-self: center;
+  max-width: 90%;
+}
+.bubble .meta {
+  font-size: 10px;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+.typing-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 16px;
+  background: var(--primary);
+  animation: blink 0.8s infinite;
+  vertical-align: text-bottom;
+  margin-left: 1px;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+/* 候选记忆 */
+.candidate-box {
+  background: var(--surface);
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-top: 8px;
+  font-size: 13px;
+  align-self: stretch;
+}
+.candidate-box .label {
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.candidate-box .content {
+  color: var(--text);
+  margin-bottom: 8px;
+  line-height: 1.5;
+}
+.candidate-box .actions {
+  display: flex;
+  gap: 8px;
+}
+.candidate-box .btn {
+  padding: 6px 16px;
+  border-radius: 6px;
+  border: none;
+  font-size: 12px;
+  cursor: pointer;
+}
+.candidate-box .btn.confirm {
+  background: var(--success);
+  color: white;
+}
+.candidate-box .btn.cancel {
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid rgba(255,255,255,0.1);
+}
+
+/* 输入区域 */
+.input-area {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-top: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.input-area textarea {
+  flex: 1;
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 14px;
+  font-family: inherit;
+  resize: none;
+  max-height: 100px;
+  min-height: 38px;
+  line-height: 1.4;
+  outline: none;
+}
+.input-area textarea:focus { border-color: var(--primary); }
+.send-btn {
+  background: var(--primary);
+  color: white;
+  border: none;
+  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.send-btn:active:not(:disabled) { transform: scale(0.95); }
+
+/* 整体布局 */
+body { display: flex; flex-direction: column; }
+
+/* 空状态 */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  font-size: 14px;
+  text-align: center;
+  padding: 40px 20px;
+  gap: 8px;
+}
+.empty-state .icon { font-size: 40px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="title">
+    <span class="status-dot off" id="statusDot"></span>
+    私人聊天
+  </span>
+  <span id="memoryMode" style="font-size:11px;color:var(--text-dim);"></span>
+</div>
+
+<div class="controls">
+  <select class="model-select" id="modelSelect">
+    <option value="deepseek" {% if not deepseek_available %}disabled{% endif %}>
+      DeepSeek {% if not deepseek_available %}(未配置){% endif %}
+    </option>
+    <option value="claude" {% if not claude_available %}disabled{% endif %}>
+      Claude API {% if not claude_available %}(未配置){% endif %}
+    </option>
+    <option value="openai" {% if not openai_available %}disabled{% endif %}>
+      OpenAI API {% if not openai_available %}(未配置){% endif %}
+    </option>
+  </select>
+  <label class="mem-toggle">
+    <input type="checkbox" id="candidateToggle" {% if allow_candidate_default %}checked{% endif %}>
+    允许候选记忆
+  </label>
+  <button class="new-chat-btn" onclick="newConversation()">新建对话</button>
+</div>
+
+<div class="mem-info" id="memInfo"></div>
+
+<div class="chat-area" id="chatArea">
+  <div class="empty-state" id="emptyState">
+    <div class="icon">💬</div>
+    <div>发送一条消息开始聊天</div>
+    <div style="font-size:12px;">聊天时会自动读取 Ombre-Brain 中的相关记忆</div>
+  </div>
+</div>
+
+<div class="input-area">
+  <textarea id="inputBox" placeholder="输入消息..." rows="1"
+    oninput="autoResize(this)"
+    onkeydown="handleKeyDown(event)"></textarea>
+  <button class="send-btn" id="sendBtn" onclick="sendMessage()" disabled>↑</button>
+</div>
+
+<script>
+let conversationId = Date.now().toString();
+let history = [];
+let isStreaming = false;
+
+// 初始化
+const modelSelect = document.getElementById('modelSelect');
+const candidateToggle = document.getElementById('candidateToggle');
+const inputBox = document.getElementById('inputBox');
+const sendBtn = document.getElementById('sendBtn');
+const chatArea = document.getElementById('chatArea');
+const memInfo = document.getElementById('memInfo');
+const emptyState = document.getElementById('emptyState');
+
+// 默认模型
+const defaultModel = "{{ default_model }}";
+if (defaultModel === "deepseek") modelSelect.value = "deepseek";
+else if (defaultModel === "claude") modelSelect.value = "claude";
+else if (defaultModel === "openai") modelSelect.value = "openai";
+
+// 获取系统状态
+fetch("/api/status").then(r => r.json()).then(data => {
+  const dot = document.getElementById("statusDot");
+  if (data.claude_available || data.openai_available || data.deepseek_available) {
+    dot.className = "status-dot on";
+  } else {
+    dot.className = "status-dot off";
+  }
+  document.getElementById("memoryMode").textContent =
+    data.memory_mode ? "记忆: " + data.memory_mode : "";
+
+  // 如果没有可用模型
+  if (!data.claude_available && !data.openai_available && !data.deepseek_available) {
+    addSystemMessage("⚠️ 未配置任何 API Key，请在服务器环境变量中设置 DEEPSEEK_API_KEY、CLAUDE_API_KEY 或 OPENAI_API_KEY");
+  }
+}).catch(() => {
+  document.getElementById("statusDot").className = "status-dot off";
+});
+
+// 输入框自动调整高度
+function autoResize(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 100) + 'px';
+  sendBtn.disabled = el.value.trim() === '' || isStreaming;
+}
+
+// 回车发送（Shift+回车换行）
+function handleKeyDown(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    if (!sendBtn.disabled) sendMessage();
+  }
+}
+
+// 新建对话
+function newConversation() {
+  conversationId = Date.now().toString();
+  history = [];
+  chatArea.innerHTML = '';
+  chatArea.appendChild(emptyState);
+  emptyState.style.display = '';
+  memInfo.classList.remove('show');
+  inputBox.focus();
+}
+
+// 添加系统消息
+function addSystemMessage(text) {
+  emptyState.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'bubble system';
+  div.textContent = text;
+  chatArea.appendChild(div);
+  scrollToBottom();
+}
+
+// 添加气泡
+function addBubble(role, text) {
+  emptyState.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'bubble ' + role;
+  div.textContent = text;
+  chatArea.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+// 滚动到底部
+function scrollToBottom() {
+  requestAnimationFrame(() => {
+    chatArea.scrollTop = chatArea.scrollHeight;
+  });
+}
+
+// 发送消息
+function sendMessage() {
+  const message = inputBox.value.trim();
+  if (!message || isStreaming) return;
+
+  // 显示用户消息
+  addBubble('user', message);
+
+  // 清空输入框
+  inputBox.value = '';
+  inputBox.style.height = 'auto';
+  sendBtn.disabled = true;
+  isStreaming = true;
+
+  // 创建 AI 回复气泡
+  const aiBubble = addBubble('ai', '');
+  let cursor = document.createElement('span');
+  cursor.className = 'typing-cursor';
+  aiBubble.appendChild(cursor);
+
+  // 隐藏记忆信息条（重新显示）
+  memInfo.classList.remove('show');
+
+  // 构建请求
+  const model = modelSelect.value;
+  const allowCandidate = candidateToggle.checked;
+
+  const body = JSON.stringify({
+    model: model,
+    message: message,
+    history: history,
+    allow_candidate: allowCandidate,
+    conversation_id: conversationId,
+  });
+
+  // 发送请求（SSE）
+  const controller = new AbortController();
+
+  fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body,
+    signal: controller.signal,
+  }).then(response => {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullResponse = '';
+
+    function read() {
+      reader.read().then(({ done, value }) => {
+        if (done) {
+          finishStreaming(fullResponse);
+          return;
+        }
+        buffer += decoder.decode(value, { stream: true });
+
+        // 解析 SSE 数据
+        const lines = buffer.split('\n');
+        buffer = lines.pop(); // 保留最后不完整的行
+
+        for (const line of lines) {
+          if (line.startsWith('DATA:')) {
+            try {
+              const data = JSON.parse(line.slice(5).trim());
+              if (data.type === 'memory') {
+                if (data.count > 0) {
+                  memInfo.textContent = `本轮读取了 ${data.count} 条相关记忆`;
+                  memInfo.classList.add('show');
+                } else if (data.error) {
+                  memInfo.textContent = `记忆读取失败: ${data.error}`;
+                  memInfo.classList.add('show');
+                } else {
+                  memInfo.textContent = '本轮未找到相关记忆';
+                  memInfo.classList.add('show');
+                }
+              } else if (data.type === 'text') {
+                fullResponse += data.content;
+                cursor.remove();
+                aiBubble.textContent = fullResponse;
+                aiBubble.appendChild(cursor);
+                scrollToBottom();
+              } else if (data.type === 'error') {
+                cursor.remove();
+                aiBubble.textContent = fullResponse || data.message;
+                aiBubble.style.color = 'var(--error)';
+              } else if (data.type === 'done') {
+                cursor.remove();
+                if (fullResponse) {
+                  aiBubble.textContent = fullResponse;
+                }
+              } else if (data.type === 'candidate') {
+                showCandidate(data.content);
+              }
+            } catch (e) {}
+          }
+        }
+
+        read();
+      }).catch(err => {
+        if (err.name !== 'AbortError') {
+          cursor.remove();
+          aiBubble.textContent = "连接中断: " + err.message;
+          aiBubble.style.color = 'var(--error)';
+        }
+        finishStreaming(fullResponse);
+      });
+    }
+
+    read();
+  }).catch(err => {
+    cursor.remove();
+    aiBubble.textContent = "请求失败: " + err.message;
+    aiBubble.style.color = 'var(--error)';
+    finishStreaming('');
+  });
+
+  function finishStreaming(response) {
+    isStreaming = false;
+    sendBtn.disabled = inputBox.value.trim() === '';
+    if (response) {
+      history.push({ role: 'user', content: message });
+      history.push({ role: 'assistant', content: response });
+    }
+    inputBox.focus();
+  }
+}
+
+// 显示候选记忆
+function showCandidate(content) {
+  const box = document.createElement('div');
+  box.className = 'candidate-box';
+
+  const label = document.createElement('div');
+  label.className = 'label';
+  label.textContent = '📝 候选记忆（确认后写入 Ombre-Brain）';
+
+  const contentDiv = document.createElement('div');
+  contentDiv.className = 'content';
+  contentDiv.textContent = content;
+
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.className = 'btn confirm';
+  confirmBtn.textContent = '保存到记忆库';
+  confirmBtn.dataset.content = content;
+  confirmBtn.onclick = function() { confirmMemory(this); };
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.className = 'btn cancel';
+  cancelBtn.textContent = '跳过';
+  cancelBtn.onclick = function() { box.remove(); };
+
+  actions.appendChild(confirmBtn);
+  actions.appendChild(cancelBtn);
+  box.appendChild(label);
+  box.appendChild(contentDiv);
+  box.appendChild(actions);
+  chatArea.appendChild(box);
+  scrollToBottom();
+}
+
+// 确认写入记忆
+function confirmMemory(btn) {
+  const content = btn.dataset.content;
+  const originalText = btn.textContent;
+  btn.textContent = "写入中...";
+  btn.disabled = true;
+
+  fetch("/api/memory/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: content, importance: 5 }),
+  }).then(r => r.json()).then(data => {
+    if (data.ok) {
+      btn.textContent = "已保存";
+      btn.style.background = "var(--success)";
+      setTimeout(() => { btn.closest('.candidate-box').remove(); }, 2000);
+    } else {
+      btn.textContent = "失败";
+      btn.style.background = "var(--error)";
+      alert(data.message || "写入失败");
+    }
+  }).catch(err => {
+    btn.textContent = originalText;
+    btn.disabled = false;
+    alert("网络错误: " + err.message);
+  });
+}
+
+// 初始焦点
+inputBox.focus();
+</script>
+</body>
+</html>
