@@ -31,8 +31,8 @@ CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-4-20250514")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o")
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1/chat/completions")
-MAX_MEMORY_ITEMS = int(os.getenv("MAX_MEMORY_ITEMS", "2"))
-MAX_MEMORY_CHARS = int(os.getenv("MAX_MEMORY_CHARS", "500"))
+MAX_MEMORY_ITEMS = int(os.getenv("MAX_MEMORY_ITEMS", "8"))
+MAX_MEMORY_CHARS = int(os.getenv("MAX_MEMORY_CHARS", "1500"))
 ALLOW_CANDIDATE_BY_DEFAULT = os.getenv("ALLOW_CANDIDATE_BY_DEFAULT", "true").lower() == "true"
 
 # ============================================================
@@ -70,12 +70,25 @@ def search_memories(query, max_items=MAX_MEMORY_ITEMS):
             return [], f"搜索失败: HTTP {resp.status_code}"
 
         results = resp.json()
+        if not isinstance(results, list):
+            results = results.get("results", []) if isinstance(results, dict) else []
+
         memories = []
         for item in results[:max_items]:
-            content = item.get("content_preview", "")[:MAX_MEMORY_CHARS]
+            if not isinstance(item, dict):
+                continue
+            # 兼容不同字段名：content_preview / content / text / preview
+            content = (
+                item.get("content_preview")
+                or item.get("content")
+                or item.get("text")
+                or item.get("preview")
+                or ""
+            )[:MAX_MEMORY_CHARS]
+            name = item.get("name") or item.get("title") or item.get("id", "")
             memories.append({
                 "id": item.get("id", ""),
-                "name": item.get("name", ""),
+                "name": name,
                 "content": content,
                 "score": item.get("score", 0),
                 "domain": item.get("domain", []),
@@ -83,6 +96,70 @@ def search_memories(query, max_items=MAX_MEMORY_ITEMS):
         return memories, ""
     except Exception as e:
         return [], str(e)
+
+def get_breath_memories(n=5):
+    """获取浮现记忆（按衰减评分排序的最近记忆）。"""
+    session = ombre_login()
+    if not session:
+        return [], "Dashboard 登录失败"
+
+    try:
+        resp = session.get(
+            f"{OMBRE_BRAIN_URL}/api/breath",
+            params={"n": n},
+            timeout=15
+        )
+        if resp.status_code != 200:
+            return [], f"breath 失败: HTTP {resp.status_code}"
+
+        results = resp.json()
+        if not isinstance(results, list):
+            results = results.get("results", []) if isinstance(results, dict) else []
+
+        memories = []
+        for item in results[:n]:
+            if not isinstance(item, dict):
+                continue
+            content = (
+                item.get("content_preview")
+                or item.get("content")
+                or item.get("text")
+                or item.get("preview")
+                or ""
+            )[:MAX_MEMORY_CHARS]
+            name = item.get("name") or item.get("title") or item.get("id", "")
+            memories.append({
+                "id": item.get("id", ""),
+                "name": name,
+                "content": content,
+                "score": item.get("score", 0),
+                "domain": item.get("domain", []),
+            })
+        return memories, ""
+    except Exception as e:
+        return [], str(e)
+
+def get_all_memories(query, max_items=MAX_MEMORY_ITEMS):
+    """合并搜索记忆和浮现记忆，返回去重后的完整列表。"""
+    # 1. 按关键词搜索
+    search_results, search_err = search_memories(query, max_items)
+
+    # 2. 获取浮现记忆（补充搜索没命中的）
+    breath_results, breath_err = get_breath_memories(max_items)
+
+    # 3. 合并去重
+    seen_ids = set()
+    all_memories = []
+    for m in search_results + breath_results:
+        mid = m.get("id", "")
+        if mid and mid in seen_ids:
+            continue
+        seen_ids.add(mid)
+        all_memories.append(m)
+
+    # 4. 按相关度排序后截取
+    all_memories.sort(key=lambda x: x.get("score", 0), reverse=True)
+    return all_memories[:max_items], search_err
 
 def get_memory_mode():
     """获取当前记忆模式。"""
@@ -422,8 +499,8 @@ def chat():
         return jsonify({"error": "未配置 DeepSeek API Key"}), 400
 
     def generate():
-        # 步骤1：搜索相关记忆
-        memories, search_error = search_memories(message)
+        # 步骤1：搜索相关记忆（搜索 + breath 合并）
+        memories, search_error = get_all_memories(message)
         memory_count = len(memories)
 
         # 发送记忆信息
@@ -434,8 +511,19 @@ def chat():
         if memories:
             memory_parts = []
             for m in memories:
-                memory_parts.append(f"- {m['content']}")
-            memory_context = f"\n\n以下是你的外置记忆中与当前话题相关的内容，请参考但不要逐字复述：\n" + "\n".join(memory_parts)
+                mem_name = m.get('name', '')
+                mem_content = m.get('content', '')
+                if mem_content:
+                    if mem_name:
+                        memory_parts.append(f"- [{mem_name}] {mem_content}")
+                    else:
+                        memory_parts.append(f"- {mem_content}")
+            if memory_parts:
+                memory_context = (
+                    "\n\n以下是你的外置记忆中与用户相关的信息，请务必参考这些内容来回应用户。"
+                    "不要逐字复述记忆，而是自然地融入对话中：\n"
+                    + "\n".join(memory_parts)
+                )
 
         system_prompt = (
             "你是用户的私人 AI 助手，连接了外置记忆系统 Ombre-Brain。"
